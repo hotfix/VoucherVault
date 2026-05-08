@@ -1,0 +1,79 @@
+# docker-compose.yml — ohne eigenen Postgres-Service
+#
+# Setup:
+# - Postgres läuft in einem ANDEREN Container (außerhalb dieses Compose-Files)
+# - Wir brauchen Redis (für Reminder-Queue)
+# - Backend und Frontend werden hier gebaut
+#
+# WICHTIG:
+# - In .env muss DATABASE_URL den richtigen Hostnamen deiner Postgres-Instanz enthalten
+# - Drei Wege wie das Backend Postgres erreichen kann:
+#   1. host.docker.internal: einfachster Weg (siehe Variante A unten)
+#   2. Externes Docker-Netzwerk: sauberer Weg (siehe Variante B, auskommentiert)
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: voucher_redis
+    restart: unless-stopped
+    volumes:
+      - ./data/redis:/data
+    ports:
+      - "${REDIS_HOST_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: voucher_backend
+    restart: unless-stopped
+    environment:
+      # DATABASE_URL kommt aus .env — siehe dort die Erklärung
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3001
+    ports:
+      - "${BACKEND_HOST_PORT:-3001}:3001"
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./data/uploads:/app/uploads
+    # Variante A: extra_hosts mappt host.docker.internal auf den Docker-Host
+    # Damit erreicht das Backend Postgres über die externe Adresse des Host-Systems
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # Variante B (alternativ): Bestehendem Postgres-Netzwerk beitreten
+    # → unten den networks-Block aktivieren UND Variante A wieder rausnehmen
+    networks:
+      - default
+      - postgres_network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: voucher_frontend
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+    ports:
+      - "${FRONTEND_HOST_PORT:-3000}:3000"
+    depends_on:
+      - backend
+
+# Variante B: externes Postgres-Netzwerk (siehe Backend-Service oben)
+networks:
+  postgres_network:
+    name: postgres-global_default
+    external: true

@@ -1,0 +1,147 @@
+generator client {
+  provider      = "prisma-client-js"
+  // binaryTargets sorgt dafür, dass die richtigen Engine-Binaries für Alpine Linux generiert werden
+  // - native: für lokale Entwicklung (deine Maschine)
+  // - linux-musl-openssl-3.0.x: für Alpine Linux + neuere Node Images (ab Node 20)
+  // - linux-musl: Fallback für ältere Alpine-Versionen
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                   String       @id @default(uuid())
+  email                String       @unique
+  passwordHash         String       @map("password_hash")
+  name                 String
+  notificationSettings Json         @default("{\"email\": true, \"push\": false, \"default_remind_days\": [30, 7, 1]}") @map("notification_settings")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+
+  vouchers   Voucher[]
+  auditLogs  AuditLog[]
+
+  @@map("users")
+}
+
+model VoucherCategory {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  icon      String
+  color     String
+  providers Provider[]
+
+  @@map("voucher_categories")
+}
+
+model Provider {
+  id         String           @id @default(uuid())
+  name       String
+  type       ProviderType
+  categoryId String?          @map("category_id")
+  website    String?
+  logoUrl    String?          @map("logo_url")
+  createdAt  DateTime         @default(now()) @map("created_at")
+
+  category  VoucherCategory? @relation(fields: [categoryId], references: [id])
+  vouchers  Voucher[]
+
+  @@map("providers")
+}
+
+model Voucher {
+  id             String        @id @default(uuid())
+  userId         String        @map("user_id")
+  providerId     String?       @map("provider_id")
+  code           String
+  pinEncrypted   String?       @map("pin_encrypted")
+  originalValue  Decimal       @map("original_value") @db.Decimal(10, 2)
+  remainingValue Decimal       @map("remaining_value") @db.Decimal(10, 2)
+  currency       String        @default("EUR")
+  expiryDate     DateTime?     @map("expiry_date") @db.Date
+  status         VoucherStatus @default(ACTIVE)
+  barcodeType    BarcodeType?  @map("barcode_type")
+  notes          String?
+  imageUrl       String?       @map("image_url")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  deletedAt      DateTime?     @map("deleted_at")
+
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider           Provider?          @relation(fields: [providerId], references: [id])
+  reminders          Reminder[]
+  redemptionHistory  RedemptionHistory[]
+
+  @@map("vouchers")
+}
+
+model Reminder {
+  id        String          @id @default(uuid())
+  voucherId String          @map("voucher_id")
+  remindAt  DateTime        @map("remind_at")
+  channel   ReminderChannel @default(EMAIL)
+  sent      Boolean         @default(false)
+  sentAt    DateTime?       @map("sent_at")
+
+  voucher Voucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  @@map("reminders")
+}
+
+model RedemptionHistory {
+  id          String   @id @default(uuid())
+  voucherId   String   @map("voucher_id")
+  amount      Decimal  @db.Decimal(10, 2)
+  note        String?
+  redeemedAt  DateTime @default(now()) @map("redeemed_at")
+
+  voucher Voucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  @@map("redemption_history")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  payload   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("audit_logs")
+}
+
+enum ProviderType {
+  SHOP
+  UNIVERSAL
+  RESTAURANT
+  TRAVEL
+  ENTERTAINMENT
+  OTHER
+}
+
+enum VoucherStatus {
+  ACTIVE
+  REDEEMED
+  EXPIRED
+  ARCHIVED
+}
+
+enum BarcodeType {
+  QR
+  EAN13
+  CODE128
+  DATAMATRIX
+}
+
+enum ReminderChannel {
+  EMAIL
+  PUSH
+  WEBHOOK
+}
